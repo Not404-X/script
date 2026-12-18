@@ -1,13 +1,24 @@
 
 script_name("NOT404 AMMO")
-script_version(2.4)
+script_version(2.5)
 script_author("NOT404")
 script_description("/amx /amxm /amxh")
 
 local tag = "{D4AF37}[NOT404 AMMO]{FFFFFF} "
 
-local inicfg = require("inicfg")
+-- ==========================================
+-- MODULES
+-- ==========================================
+
+local ok_inicfg, inicfg = pcall(require, "inicfg")
+
+if not ok_inicfg or type(inicfg) ~= "table" then
+    inicfg = {}
+end
+
 local CFG = "fake_ammo.ini"
+
+local ok_ev, samp_ev = pcall(require, "samp.events")
 
 -- ==========================================
 -- EXPIRED SYSTEM
@@ -23,8 +34,7 @@ local function is_expired()
         return true
     end
 
-    if t.hour == EXPIRE_HOUR
-        and t.min >= EXPIRE_MINUTE then
+    if t.hour == EXPIRE_HOUR and t.min >= EXPIRE_MINUTE then
         return true
     end
 
@@ -35,20 +45,32 @@ end
 -- CONFIG
 -- ==========================================
 
-local cfg = inicfg.load({
+local defaults = {
     main = {
         enabled = false,
         mode = 1
     }
-}, CFG)
+}
 
-if not cfg or not cfg.main then
-    cfg = {
-        main = {
-            enabled = false,
-            mode = 1
-        }
+local cfg = {
+    main = {
+        enabled = false,
+        mode = 1
     }
+}
+
+if type(inicfg.load) == "function" then
+    local ok, result = pcall(inicfg.load, defaults, CFG)
+
+    if ok and type(result) == "table" then
+        if type(result.main) == "table" then
+            cfg = result
+        end
+    end
+end
+
+if type(cfg.main.enabled) ~= "boolean" then
+    cfg.main.enabled = false
 end
 
 local valid_modes = {
@@ -57,21 +79,35 @@ local valid_modes = {
     [3] = true
 }
 
-local enabled = cfg.main.enabled == true
+local enabled = cfg.main.enabled
 local mode = tonumber(cfg.main.mode) or 1
 
 if not valid_modes[mode] then
     mode = 1
 end
 
+cfg.main.enabled = enabled
 cfg.main.mode = mode
-inicfg.save(cfg, CFG)
+
+local function save_config()
+    if type(inicfg.save) == "function" then
+        local ok, err = pcall(inicfg.save, cfg, CFG)
+
+        if not ok then
+            return false, err
+        end
+
+        return true
+    end
+
+    return false, "inicfg.save unavailable"
+end
+
+save_config()
 
 -- ==========================================
--- EVENTS
+-- STATE
 -- ==========================================
-
-local ok_ev, samp_ev = pcall(require, "samp.events")
 
 local keep_client = {}
 local keep_sync = {}
@@ -81,13 +117,19 @@ local pending_sync = {}
 
 local terminated = false
 
+-- ==========================================
+-- MESSAGE
+-- ==========================================
+
 local function msg(text)
-    sampAddChatMessage(tag .. text, -1)
+    if type(sampAddChatMessage) == "function" then
+        sampAddChatMessage(tag .. text, -1)
+    end
 end
 
-local function save_config()
-    inicfg.save(cfg, CFG)
-end
+-- ==========================================
+-- RESTORE CLIENT AMMO
+-- ==========================================
 
 local function restore_client(weapon, ammo)
     pcall(setCharAmmo, PLAYER_PED, weapon, ammo)
@@ -100,6 +142,7 @@ end
 local function reset_state()
     keep_client = {}
     keep_sync = {}
+
     pending_client = {}
     pending_sync = {}
 end
@@ -144,6 +187,7 @@ local function add_hit(target, weapon)
 
     -- MODE 1 = BOTH
     -- MODE 2 = CLIENT
+
     if mode == 1 or mode == 2 then
         pending_client[weapon] =
             (pending_client[weapon] or 0) + 1
@@ -151,6 +195,7 @@ local function add_hit(target, weapon)
 
     -- MODE 1 = BOTH
     -- MODE 3 = SYNC
+
     if mode == 1 or mode == 3 then
         pending_sync[weapon] =
             (pending_sync[weapon] or 0) + 1
@@ -161,7 +206,7 @@ end
 -- DAMAGE EVENT
 -- ==========================================
 
-if ok_ev then
+if ok_ev and type(samp_ev) == "table" then
 
     function samp_ev.onSendGiveDamage(
         playerId,
@@ -242,7 +287,7 @@ end
 -- SYNC AMMO
 -- ==========================================
 
-if ok_ev then
+if ok_ev and type(samp_ev) == "table" then
 
     function samp_ev.onSendWeaponsUpdate(
         playerTarget,
@@ -256,6 +301,7 @@ if ok_ev then
 
         -- MODE 1 = BOTH
         -- MODE 3 = SYNC
+
         if mode ~= 1 and mode ~= 3 then
             return
         end
@@ -321,6 +367,7 @@ function main()
     end
 
     -- CHECK EXPIRED ON START
+
     if is_expired() then
         terminate_expired()
         return
@@ -337,6 +384,7 @@ function main()
         end
 
         enabled = not enabled
+
         reset_state()
 
         cfg.main.enabled = enabled
@@ -423,7 +471,12 @@ function main()
     end
 
     msg("NOT404 AMMO loaded | /amxh")
-    msg("Expires at {D4AF37}14:10{FFFFFF}")
+
+    msg(
+        "Expires at {D4AF37}" ..
+        string.format("%02d:%02d", EXPIRE_HOUR, EXPIRE_MINUTE) ..
+        "{FFFFFF}"
+    )
 
     -- ======================================
     -- MAIN LOOP
